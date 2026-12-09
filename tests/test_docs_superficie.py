@@ -20,3 +20,11 @@ def test_superficie_nao_fala_manifesto():
     for path in _docs():
         texto = path.read_text(encoding="utf-8")
         assert "manifesto" not in texto.lower(), path
+
+
+def test_referencia_da_atualizacao_descreve_a_idade_minima():
+    texto = (RAIZ / "docs" / "referencias" / "atualizacao.md").read_text(
+        encoding="utf-8")
+    for termo in ("idade_minima_dias", "Nunca rebaixa", "idade_minima_dias: 0",
+                  "O que a regra não cobre"):
+        assert termo in texto, termo

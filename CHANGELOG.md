@@ -11,6 +11,18 @@ tags: [changelog]
 
 # Histórico de versões
 
+## Próxima versão
+
+- **Os alvos `npm` e `pipx` da `atualizacao` só instalam versão com idade
+  mínima.** O campo `idade_minima_dias` vale 7 quando não declarado; `0` volta
+  ao comando de antes. A decisão usa o registro (npm ou PyPI), nunca rebaixa,
+  não cai para a versão mais recente quando o registro falha, e `--ensaio`
+  passa a ler a máquina e o registro. **Muda o que um cadastro existente
+  faz:** alvo sem o campo deixa de pegar a versão mais nova do dia, e alvo
+  `pipx` com endereço no campo `pacote` passa a ser recusado (use o nome do
+  pacote instalado, e `idade_minima_dias: 0` para pacote instalado por git).
+  O que a regra não cobre está em `docs/referencias/atualizacao.md`.
+
 ## 0.4.2 — 19/10/2026
 
 - **`rotina agendar` grava o castor por caminho absoluto e confere que o cron
