@@ -22,6 +22,7 @@ def bancada(tmp_path):
             "castor": {"tipo": "castor", "maquinas": ["computador-auxiliar"]},
             "jd-exemplo": {"tipo": "pipx", "pacote": "jd-exemplo",
                            "maquinas": ["computador-auxiliar"],
+                           "idade_minima_dias": 0,
                            "versao": "jd-exemplo --version"},
         }},
     }), encoding="utf-8")

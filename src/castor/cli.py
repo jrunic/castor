@@ -10,6 +10,7 @@ from pathlib import Path
 
 import castor
 from castor import atualizacao as mod_atualizacao
+from castor import idade as mod_idade
 from castor import cadastro as mod_cadastro
 from castor import configurar as mod_configurar
 from castor import chaves as mod_chaves
@@ -743,27 +744,70 @@ def _alvos_por_maquina(lido) -> list:
                                           lido.maquina(par[0]).e_principal))
 
 
-def _atualizar_um(opcoes, lido, maquina, nome, declarado) -> tuple:
-    if lido.maquina(maquina).e_principal:
-        # Sem ssh: o _destino_de recusa a principal, e com razão.
-        destino_ssh = None
-        antes, _ = _aqui(mod_atualizacao.comando_de_versao(nome, declarado))
-        _, queixa = _aqui(mod_atualizacao.comando_de(declarado))
-        depois, _ = _aqui(mod_atualizacao.comando_de_versao(nome, declarado))
-    else:
-        destino_ssh = _destino_de(opcoes, maquina)
-        antes = _versao_em(destino_ssh, nome, declarado)
-        saida = mod_conexao.conferir(
-            mod_conexao.executar(destino_ssh,
-                                 mod_atualizacao.comando_de(declarado)),
-            destino_ssh)
-        queixa = saida.erro.strip()
-        depois = _versao_em(destino_ssh, nome, declarado)
+def _executor_do_alvo(opcoes, lido, maquina):
+    """Roda um comando na máquina do alvo: (texto, erro), já sem as pontas.
 
+    Devolve também o destino do ssh, ou None para a principal, que não tem
+    caminho de volta para si.
+    """
+    if lido.maquina(maquina).e_principal:
+        return _aqui, None
+    destino = _destino_de(opcoes, maquina)
+
+    def executar(comando):
+        saida = mod_conexao.conferir(mod_conexao.executar(destino, comando),
+                                     destino)
+        return saida.texto.strip(), saida.erro.strip()
+    return executar, destino
+
+
+def _atualizar_pelo_comando(executar, nome, declarado) -> tuple:
+    antes, _ = executar(mod_atualizacao.comando_de_versao(nome, declarado))
+    _, queixa = executar(mod_atualizacao.comando_de(declarado))
+    depois, _ = executar(mod_atualizacao.comando_de_versao(nome, declarado))
     situacao, passou = mod_atualizacao.concluir(nome, antes, depois)
     if not passou and queixa:
         # O sintoma sem a causa manda quem lê procurar no escuro.
         situacao = f"{situacao} — a máquina disse: {queixa.splitlines()[-1]}"
+    return situacao, passou, antes, depois
+
+
+def _atualizar_pela_idade(executar, nome, declarado, rodada) -> tuple:
+    """npm e pipx com idade mínima: a versão que vale é a que o gerenciador lê."""
+    try:
+        plano = mod_atualizacao.planejar(declarado, rodada, executar)
+    except mod_idade.Recusa as erro:
+        return str(erro), False, "", ""
+    antes = plano.instalada.versao
+    if plano.comando is None:
+        return mod_atualizacao.descrever(plano), True, antes, antes
+    _, queixa = executar(plano.comando)
+    try:
+        depois = mod_atualizacao.ler_instalada(
+            declarado, *executar(mod_atualizacao.comando_de_leitura(
+                declarado))).versao
+    except mod_idade.Recusa as erro:
+        return f"depois da instalação: {erro}", False, antes, ""
+    escolhida = plano.decisao.instalar
+    if not mod_atualizacao.mesma_versao(depois, escolhida):
+        resto = f" — a máquina disse: {queixa.splitlines()[-1]}" if queixa else ""
+        return (f"{antes} → {depois}, e eu esperava {escolhida}{resto}",
+                False, antes, depois)
+    respondeu, _ = executar(mod_atualizacao.comando_de_versao(nome, declarado))
+    if not respondeu.strip():
+        return (f"'{nome}' não respondeu depois da atualização", False,
+                antes, depois)
+    return f"{antes} → {depois}", True, antes, depois
+
+
+def _atualizar_um(opcoes, lido, maquina, nome, declarado, rodada) -> tuple:
+    executar, destino_ssh = _executor_do_alvo(opcoes, lido, maquina)
+    if mod_idade.vale_a_regra(declarado):
+        situacao, passou, antes, depois = _atualizar_pela_idade(
+            executar, nome, declarado, rodada)
+    else:
+        situacao, passou, antes, depois = _atualizar_pelo_comando(
+            executar, nome, declarado)
 
     servico = declarado.get("reiniciar")
     if passou and servico and antes.strip() != depois.strip():
@@ -777,12 +821,25 @@ def _atualizar_um(opcoes, lido, maquina, nome, declarado) -> tuple:
     return (situacao, passou)
 
 
+def _ensaiar_pela_idade(opcoes, lido, maquina, declarado, rodada) -> tuple:
+    """Lê a máquina e o registro; não instala nada."""
+    executar, _ = _executor_do_alvo(opcoes, lido, maquina)
+    try:
+        plano = mod_atualizacao.planejar(declarado, rodada, executar)
+    except mod_idade.Recusa as erro:
+        return str(erro), False
+    return mod_atualizacao.descrever(plano, ensaio=True), True
+
+
 def _rodar_atualizacao(opcoes) -> int:
     lido = mod_manifesto.ler(Path(opcoes.cadastro))
+    mod_atualizacao.validar(
+        lido.dados.get("atualizacao", {}).get("alvos", {}))
+    rodada = mod_atualizacao.Rodada()
     problemas = 0
     caidas = set()
     for maquina, nome, declarado in _alvos_por_maquina(lido):
-        if opcoes.ensaio:
+        if opcoes.ensaio and not mod_idade.vale_a_regra(declarado):
             print(f"[ensaio] {maquina}\t{nome}\t"
                   f"{mod_atualizacao.comando_de(declarado)}")
             continue
@@ -790,14 +847,23 @@ def _rodar_atualizacao(opcoes) -> int:
             print(f"{maquina}\t{nome}\tpulado\tmáquina inalcançável")
             continue
         try:
-            situacao, passou = _atualizar_um(opcoes, lido, maquina, nome,
-                                             declarado)
+            if opcoes.ensaio:
+                situacao, passou = _ensaiar_pela_idade(
+                    opcoes, lido, maquina, declarado, rodada)
+            else:
+                situacao, passou = _atualizar_um(
+                    opcoes, lido, maquina, nome, declarado, rodada)
         except mod_conexao.FalhaDeConexao as erro:
             caidas.add(maquina)
             print(f"{maquina}\t{nome}\tinalcançável\t{erro}")
             problemas += 1
             continue
-        print(f"{maquina}\t{nome}\t{'ok' if passou else 'falhou'}\t{situacao}")
+        if opcoes.ensaio:
+            print(f"[ensaio] {maquina}\t{nome}\t"
+                  f"{'' if passou else 'falhou\t'}{situacao}")
+        else:
+            print(f"{maquina}\t{nome}\t{'ok' if passou else 'falhou'}"
+                  f"\t{situacao}")
         if not passou:
             problemas += 1
     return CODIGO_DE_ATUALIZACAO if problemas else 0
