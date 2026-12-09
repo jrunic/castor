@@ -11,7 +11,7 @@ tags: [changelog]
 
 # Histórico de versões
 
-## Próxima versão
+## 0.5.0 — 09/12/2026
 
 - **Os alvos `npm` e `pipx` da `atualizacao` só instalam versão com idade
   mínima.** O campo `idade_minima_dias` vale 7 quando não declarado; `0` volta
